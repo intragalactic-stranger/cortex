@@ -1,6 +1,12 @@
 """Turn ``points.parquet`` files into a markdown summary and plots.
 
 Repeats are aggregated as the median, with the min-max range shown as the spread.
+
+Points are grouped per run (the config name recorded in ``points.parquet``), not just per
+artifact and engine: runs that share an artifact and engine but differ in a flag (prefix caching
+on/off, KV dtype, speculative method, ...) stay separate rows and lines. Repeats of the same run
+(including re-runs with the same config name) are still pooled. A ``Run`` column and run-labelled
+plot lines appear only when some artifact+engine pair is covered by more than one run.
 """
 
 from __future__ import annotations
@@ -13,11 +19,18 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import polars as pl
 
-KEYS = ["artifact", "workload", "level"]
+KEYS = ["run", "artifact", "workload", "level"]
+
+
+def _read_points(run_dir: Path) -> pl.DataFrame:
+    df = pl.read_parquet(run_dir / "points.parquet")
+    if "run" not in df.columns:  # older runs: fall back to the run directory name (<run>/<stamp>)
+        df = df.with_columns(pl.lit(run_dir.resolve().parent.name).alias("run"))
+    return df
 
 
 def load_points(run_dirs: list[Path]) -> pl.DataFrame:
-    frames = [pl.read_parquet(d / "points.parquet") for d in run_dirs if (d / "points.parquet").exists()]
+    frames = [_read_points(d) for d in run_dirs if (d / "points.parquet").exists()]
     if not frames:
         raise FileNotFoundError("no points.parquet in the given run directories")
     return pl.concat(frames, how="diagonal_relaxed")
@@ -51,8 +64,16 @@ def aggregate(points: pl.DataFrame) -> pl.DataFrame:
             pl.col("errors").sum().alias("errors"),
             pl.len().alias("repeats"),
         )
-        .sort(["workload", "artifact", "level"])
+        .sort(["workload", "artifact", "level", "engine", "run"])
     )
+
+
+def has_run_ambiguity(agg: pl.DataFrame) -> bool:
+    """True when several runs share one artifact+engine, so the run name is needed to tell lines apart."""
+    seen: dict[tuple[str, str], set[str]] = {}
+    for art, eng, run in agg.select("artifact", "engine", "run").iter_rows():
+        seen.setdefault((art, eng), set()).add(run)
+    return any(len(runs) > 1 for runs in seen.values())
 
 
 def _fmt(v: float | None, scale: float = 1.0, digits: int = 2) -> str:
@@ -60,14 +81,17 @@ def _fmt(v: float | None, scale: float = 1.0, digits: int = 2) -> str:
 
 
 def markdown(agg: pl.DataFrame) -> str:
+    by_run = has_run_ambiguity(agg)
+    run_head = "Run | " if by_run else ""
     lines = [
-        "| Workload | Artifact | Engine | Conc. | Out tok/s (median [min-max]) | TTFT p50 / p95 (s) | "
+        f"| Workload | Artifact | Engine | {run_head}Conc. | Out tok/s (median [min-max]) | TTFT p50 / p95 (s) | "
         "TPOT p50 / p95 (ms) | SLO met | Goodput tok/s | Out tok/req | Peak mem MiB | Reps | Err |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        f"|---|---|---|{'---|' if by_run else ''}---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in agg.iter_rows(named=True):
+        run_cell = f"{r['run']} | " if by_run else ""
         lines.append(
-            f"| {r['workload']} | {r['artifact']} | {r['engine']} | {r['level']:g} | "
+            f"| {r['workload']} | {r['artifact']} | {r['engine']} | {run_cell}{r['level']:g} | "
             f"{_fmt(r['output_throughput_tok_s'], digits=1)} "
             f"[{_fmt(r['thr_min'], digits=1)}-{_fmt(r['thr_max'], digits=1)}] | "
             f"{_fmt(r['ttft_p50_s'])} / {_fmt(r['ttft_p95_s'])} | "
@@ -81,12 +105,17 @@ def markdown(agg: pl.DataFrame) -> str:
 
 def plot(agg: pl.DataFrame, out_dir: Path) -> list[Path]:
     paths = []
+    by_run = has_run_ambiguity(agg)
     for wl in agg["workload"].unique().sort().to_list():
         sub = agg.filter(pl.col("workload") == wl)
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4))
-        for eng, art in sub.select("engine", "artifact").unique().sort(["engine", "artifact"]).iter_rows():
-            s = sub.filter((pl.col("artifact") == art) & (pl.col("engine") == eng)).sort("level")
-            label = f"{eng} / {art}"
+        for run, eng, art in (
+            sub.select("run", "engine", "artifact").unique().sort(["engine", "artifact", "run"]).iter_rows()
+        ):
+            s = sub.filter((pl.col("run") == run) & (pl.col("artifact") == art) & (pl.col("engine") == eng)).sort(
+                "level"
+            )
+            label = f"{run}: {eng} / {art}" if by_run else f"{eng} / {art}"
             ax1.plot(s["level"], s["output_throughput_tok_s"], marker="o", label=label)
             ax2.plot(s["output_throughput_tok_s"], s["tpot_p50_s"] * 1000, marker="o", label=label)
         ax1.set_xlabel("concurrent requests")
