@@ -104,7 +104,7 @@ Model sizes from GGUF headers match llama.cpp's reported file size to the MiB. T
 | + draft (`--spec-type draft-simple`) | 3.5 | 9.21 | 147 | 99.2% |
 
 **Findings**
-- **Speculative decoding is 1.57× *slower* per token on this CPU, even at 99% acceptance.** It relies on verifying k drafted tokens for about the price of one decode step, which holds when decode is bandwidth-bound (GPU). Here a batched forward pass is only ~1.9× cheaper per token than single-token decode (prefill 18.6 vs decode 10.6 tok/s), so verifying 4 tokens costs ~2 decode steps, plus the draft model's own passes. TTFT also rises 2.3 s (the draft prefills the prompt too).
+- **Speculative decoding is 1.57× *slower* per token on this CPU, even at 99% acceptance.** It relies on verifying k drafted tokens for about the price of one decode step, which holds when decode is bandwidth-bound (GPU). Here a batched forward pass is only ~1.75× cheaper per token than single-token decode (prefill 18.6 vs decode 10.6 tok/s, a ratio of 1.75), so verifying 4 tokens costs ~2.3 decode steps (4 ÷ 1.75), plus the draft model's own passes. TTFT also rises 2.3 s (the draft prefills the prompt too).
 - The 99.2% acceptance is likely inflated by the synthetic prompts (`ignore_eos` output becomes repetitive); a natural-language prompt gave 94% (46/49). High acceptance is the best case for speculative decoding, so the slowdown conclusion holds.
 - **A first E6 run (`20261116T065339Z`) is invalid:** current llama-server defaults `--spec-type` to `none`, so `-md` loaded the draft model and never used it. Fixed in `75d6f73`; servebench now rejects a draft model without `spec_type` and fails a run that drafts 0 tokens.
 

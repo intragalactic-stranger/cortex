@@ -61,7 +61,7 @@
 
 ## 6. Challenges & surprises
 1. **The benchmark tool reported a feature that never ran.** With current llama.cpp, `-md` loads a draft model but `--spec-type` defaults to `none`. The first E6 run looked plausible (slightly *faster*, within noise). The missing `draft acceptance` log line gave it away. Fixed, and servebench now verifies the feature is active.
-2. **Speculative decoding made the CPU slower.** At 99% acceptance it still cost 1.57× per token: on a compute-bound CPU, verifying k tokens costs ~k/1.9 decode steps, not ~1.
+2. **Speculative decoding made the CPU slower.** At 99% acceptance it still cost 1.57× per token: on a compute-bound CPU, verifying k tokens costs ~k/1.75 decode steps, not ~1.
 3. **Gemma 4 E2B's QAT file scored 3× better perplexity than unsloth's near-lossless Q8_0.** Tested and ruled out the structural difference (60 unused K/V tensors): PPL identical to 4 decimals after removing them. The two files carry different weights; resolve in M3 with bf16 originals.
 4. **Gemma 4 prefill is 3× slower with 4 server slots than with 1,** even for a single request; Qwen isn't affected. A serving config choice changed a model comparison.
 5. **"E2B" decodes slower than a 1.7B model.** Per-layer embeddings are free per token, but Gemma still streams 1.31 GiB per token (incl. a 262k-vocab head) vs 1.03 GiB.
