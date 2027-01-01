@@ -38,4 +38,4 @@ uv run memcalc estimate -m Qwen/Qwen3-4B-Instruct-2507 -d L4 --kv-dtype fp8
 uv workspace, Python 3.12, `ruff` + `mypy --strict` + `pytest` (`make check` in CI), gitleaks, images pinned by
 digest, model revisions pinned by commit SHA, architecture decisions in `serve/docs/adr/`.
 
-License: Apache-2.0
+License: MIT Opensource
